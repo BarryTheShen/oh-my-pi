@@ -14,27 +14,9 @@ import type { ToolApprovalDecision, ToolTier } from "@oh-my-pi/pi-agent-core";
 import { splitInternalUrlSel, splitUrlScheme } from "@oh-my-pi/pi-utils";
 import { ToolError } from "../tools/tool-errors";
 import type { ToolSession } from "../tools";
-import { TIER_RANK } from "../tools/approval";
-import { AgentProtocolHandler } from "./agent-protocol";
-import { AttachmentProtocolHandler } from "./attachment-protocol";
-import { CfgProtocolHandler } from "./cfg-protocol";
-import { ConflictProtocolHandler } from "./conflict-protocol";
-import { GitProtocolHandler } from "./git-protocol";
-import { HelpProtocolHandler } from "./help-protocol";
-import { HistoryProtocolHandler } from "./history-protocol";
-import { IssueProtocolHandler, PrProtocolHandler } from "./issue-pr-protocol";
-import { LocalProtocolHandler } from "./local-protocol";
-import { McpProtocolHandler } from "./mcp-protocol";
-import { MemoryProtocolHandler } from "./memory-protocol";
-import { MrProtocolHandler } from "./mr-protocol";
-import { OmpProtocolHandler } from "./omp-protocol";
+import { TIER_RANK } from "../tools/tier-rank";
+import type * as BuiltinHandlers from "./builtin-handlers";
 import { extractUriScheme, parseInternalUrl } from "./parse";
-import { ProcProtocolHandler } from "./proc-protocol";
-import { RuleProtocolHandler } from "./rule-protocol";
-import { SecurityProtocolHandler } from "./security-protocol";
-import { SessionProtocolHandler } from "./session-protocol";
-import { SkillProtocolHandler } from "./skill-protocol";
-import { SshProtocolHandler } from "./ssh-protocol";
 import type {
 	InternalResource,
 	InternalUrl,
@@ -48,7 +30,6 @@ import type {
 	UrlCompletion,
 	WriteContext,
 } from "./types";
-import { VaultProtocolHandler } from "./vault-protocol";
 
 /** A URL whose scheme lets `edit` update it in place through a local mirror (`spec.write.edits`). */
 export interface RemoteEditTarget {
@@ -87,46 +68,43 @@ const URL_PREFIX_RE = /^(?![a-z]:[\\/])[a-z][a-z0-9+.-]*:/i;
 const GLOB_CHARS_RE = /[*?[{]/;
 // A `?` opening `key=value` pairs starts a URL query (`?op=search`, `?state=closed`); any other `?` is a glob.
 const QUERY_START_RE = /\?[\w.-]*=/;
+/** Scheme whose handler resolves resources of unregistered custom schemes (MCP resource URIs). */
+const RESOURCE_FALLBACK_SCHEME = "mcp";
 // Selectors a mutating tool accepts: whole-file display modes that do not change which bytes are addressed.
 const WHOLE_FILE_SELECTOR_RE = /^(?:raw|conflicts)$/i;
+
+interface Registry {
+	/** By lowercased scheme, in system-prompt order (see {@link InternalUrlRouter.describe}). */
+	handlers: Map<string, ProtocolHandler>;
+	/** Schemes of OMP's own handlers, which hosts may not replace. */
+	builtinSchemes: ReadonlySet<string>;
+}
 
 /** Process-global scheme registry; tools route internal URLs through its spec-driven API. */
 export class InternalUrlRouter {
 	static #instance: InternalUrlRouter | undefined;
 
-	#handlers = new Map<string, ProtocolHandler>();
-	/** Scheme whose handler resolves resources of unregistered custom schemes (MCP resource URIs). */
-	readonly #resourceFallbackScheme: string;
-	/** Schemes the constructor registers: OMP-owned, never replaced by hosts. */
-	readonly #builtinSchemes: ReadonlySet<string>;
+	#loaded: Registry | undefined;
 
-	constructor() {
-		const resourceFallback = new McpProtocolHandler();
-		this.#resourceFallbackScheme = resourceFallback.scheme.toLowerCase();
-		// Registration order is system-prompt order (see describe()).
-		this.register(new SkillProtocolHandler());
-		this.register(new RuleProtocolHandler());
-		this.register(new MemoryProtocolHandler());
-		this.register(new AgentProtocolHandler());
-		this.register(new HistoryProtocolHandler());
-		this.register(new SessionProtocolHandler());
-		this.register(new LocalProtocolHandler());
-		this.register(new ProcProtocolHandler());
-		this.register(new CfgProtocolHandler());
-		this.register(new SshProtocolHandler());
-		// Reserved OMP-owned security-analysis namespace; vendor adapters normalize into its store.
-		this.register(new SecurityProtocolHandler());
-		this.register(new VaultProtocolHandler());
-		this.register(new IssueProtocolHandler());
-		this.register(new PrProtocolHandler());
-		this.register(new MrProtocolHandler());
-		this.register(new GitProtocolHandler());
-		this.register(resourceFallback);
-		this.register(new OmpProtocolHandler());
-		this.register(new HelpProtocolHandler(() => this.reference()));
-		this.register(new AttachmentProtocolHandler());
-		this.register(new ConflictProtocolHandler());
-		this.#builtinSchemes = new Set(this.#handlers.keys());
+	/**
+	 * OMP's own handlers reach most of the agent, so they load at the first lookup that needs one;
+	 * {@link normalize} answers for a plain path without them.
+	 */
+	get #registry(): Registry {
+		if (this.#loaded) return this.#loaded;
+		const { createBuiltinHandlers }: typeof BuiltinHandlers = require("./builtin-handlers");
+		const builtins = createBuiltinHandlers(() => this.reference());
+		const registry: Registry = {
+			handlers: new Map(),
+			builtinSchemes: new Set(builtins.map(handler => handler.scheme.toLowerCase())),
+		};
+		this.#loaded = registry;
+		for (const handler of builtins) this.register(handler);
+		return registry;
+	}
+
+	get #handlers(): Map<string, ProtocolHandler> {
+		return this.#registry.handlers;
 	}
 
 	/** Process-global router instance. */
@@ -180,9 +158,9 @@ export class InternalUrlRouter {
 		this.#handlers.set(scheme.toLowerCase(), handler);
 	}
 
-	/** Whether the router constructor registered `scheme` (case-insensitive): an OMP-owned scheme hosts may not replace. */
+	/** Whether `scheme` (case-insensitive) is an OMP-owned one, which hosts may not replace. */
 	isBuiltin(scheme: string): boolean {
-		return this.#builtinSchemes.has(scheme.toLowerCase());
+		return this.#registry.builtinSchemes.has(scheme.toLowerCase());
 	}
 
 	/** Remove a scheme's handler; true when one was registered. */
@@ -214,6 +192,8 @@ export class InternalUrlRouter {
 	 * (`/home/me/repo/local://x`). Other inputs pass through.
 	 */
 	normalize(input: string): string {
+		// Every spelling of a URL holds `:/`, so a plain path needs no handler. In `C:/x` it ends a drive letter.
+		if (!input.includes(":/", 2)) return input;
 		if (!URL_PREFIX_RE.test(input)) {
 			// The first eligible scheme wins: later `local://` text belongs to the URL's own path.
 			for (const segment of input.matchAll(PREFIXED_URL_SEGMENT_RE)) {
@@ -478,11 +458,11 @@ export class InternalUrlRouter {
 	}
 
 	#isResourceFallbackScheme(scheme: string): boolean {
-		return !["file", "http", "https"].includes(scheme) && this.#handlers.has(this.#resourceFallbackScheme);
+		return !["file", "http", "https"].includes(scheme) && this.#handlers.has(RESOURCE_FALLBACK_SCHEME);
 	}
 
 	#resourceFallbackHandler(scheme: string): ProtocolHandler | undefined {
-		return this.#isResourceFallbackScheme(scheme) ? this.#handlers.get(this.#resourceFallbackScheme) : undefined;
+		return this.#isResourceFallbackScheme(scheme) ? this.#handlers.get(RESOURCE_FALLBACK_SCHEME) : undefined;
 	}
 
 	/** Normalized hierarchical URL of a registered scheme, with its handler; undefined otherwise. */

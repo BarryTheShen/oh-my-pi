@@ -10,7 +10,7 @@
    - `packages/utils/src/ar` (`@oh-my-pi/pi-utils/ar`) — archive selector parsing, member loading, and serialization; the write tool supplies the atomic temp-file/rename boundary.
    - `packages/coding-agent/src/tools/sqlite-reader.ts` — detect SQLite paths and perform row insert/update/delete.
    - `packages/coding-agent/src/tools/conflict-detect.ts` / `conflict-uri.ts` — register/validate conflict regions, expand side tokens, and resolve writes through the internal URL handler.
-   - `packages/coding-agent/src/internal-urls/router.ts` — built-in internal resources and their write semantics.
+   - `packages/coding-agent/src/internal-urls/router.ts` and `builtin-handlers.ts` — built-in internal resources and their write semantics.
    - `packages/coding-agent/src/lsp/writethrough.ts` — format-on-write and diagnostics writethrough.
    - `packages/coding-agent/src/tools/auto-generated-guard.ts` — block overwriting generated files.
    - `packages/coding-agent/src/tools/plan-mode-guard.ts` — resolve paths and enforce plan-mode write policy.

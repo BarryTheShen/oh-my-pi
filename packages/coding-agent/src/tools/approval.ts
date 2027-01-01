@@ -55,6 +55,7 @@ import {
 	approvalTreeSearchFolderKey,
 } from "./approval-targets";
 import { expandTilde, resolveToCwd } from "./path-utils";
+import { TIER_RANK } from "./tier-rank";
 
 export type { ToolApproval, ToolApprovalDecision, ToolTier } from "@oh-my-pi/pi-agent-core";
 
@@ -187,13 +188,6 @@ export function extensionAnswerable(
 
 const POLICY_VALUES: ReadonlySet<ApprovalPolicy> = new Set(["allow", "deny", "prompt"]);
 const TIER_VALUES: ReadonlySet<ToolTier> = new Set(["read", "write", "exec"]);
-
-/** Ordering of capability tiers, least to most privileged. */
-export const TIER_RANK: Readonly<Record<ToolTier, number>> = {
-	read: 0,
-	write: 1,
-	exec: 2,
-};
 
 /**
  * Fold the per-target decisions of a multi-target write tool (`edit`, `ast_edit`): the first
