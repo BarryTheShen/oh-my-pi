@@ -12,11 +12,11 @@
 - The status line updates its tree position faster as replies and tool results extend long sessions ([#23010](https://github.com/can1357/oh-my-pi/pull/23010) by [@itskaism](https://github.com/itskaism))
 - In Tern, agent updates take less UI thread time in sessions that have run many subagents
 - While a goal is active, omp no longer stops to ask you questions: `ask` takes the agent's recommended answers at once, and the transcript marks them as not your choice. Pause the goal to be asked again.
-- omp uses about 20 MB less memory for each open browser tab in the prebuilt binary
+- omp uses about 20 MB less memory for each open browser tab in the prebuilt binary ([#25424](https://github.com/can1357/oh-my-pi/pull/25424) by [@BarryTheShen](https://github.com/BarryTheShen))
 
 ### Removed
 
-- Removed `TIER_RANK` from `@oh-my-pi/pi-coding-agent/tools/approval`; it is exported from `@oh-my-pi/pi-coding-agent/tools/tier-rank`.
+- Removed `TIER_RANK` from `@oh-my-pi/pi-coding-agent/tools/approval`; it is exported from `@oh-my-pi/pi-coding-agent/tools/tier-rank` ([#25424](https://github.com/can1357/oh-my-pi/pull/25424) by [@BarryTheShen](https://github.com/BarryTheShen)).
 
 ### Fixed
 
