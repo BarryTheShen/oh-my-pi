@@ -50,6 +50,7 @@ import {
 	systemPromptHash,
 	wireModelKey,
 	wireToolsHash,
+	agentPauseGate,
 } from "@oh-my-pi/pi-agent-core";
 import {
 	type CompactionPreparation,
@@ -245,7 +246,7 @@ import { createExtensionModelQuery } from "../extensibility/extensions/model-api
 import { createNoOpUIContext } from "../extensibility/extensions/noop-ui-context";
 import { clearPluginRootsAndCaches, resolveActiveProjectRegistryPath } from "../discovery/helpers";
 import type { ExtensionReloadResult } from "../extensibility/extensions/runner";
-import type { CompactOptions, ContextUsage } from "../extensibility/extensions/types";
+import type { CanStartTurnOptions, CompactOptions, ContextUsage } from "../extensibility/extensions/types";
 import type { CustomCommandContext } from "../extensibility/custom-commands/types";
 import { renderSkillDescriptions } from "../extensibility/skill-descriptions";
 import type { MCPEvalNamespaceCatalog } from "../mcp/eval-namespaces";
@@ -710,6 +711,7 @@ import { SessionMemory, type SessionMemoryHost } from "./session-memory";
 import { lookupSessionTitle } from "./session-index";
 import { buildSessionMetadata } from "./session-metadata";
 import { SessionProviderBoundary, type SessionProviderBoundaryHost } from "./session-provider-boundary";
+import { isSessionSettled } from "./session-settle";
 import {
 	countServerOccupancyTail,
 	isAuthoritativeServerAnchor,
@@ -1977,6 +1979,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	#admittedSubmissionsSettled: PromiseWithResolvers<void> | undefined;
 	/** Steers accepted but still being prepared (mentions, images) before they reach the agent queue. */
 	readonly #preparingSteers = new Set<Promise<void>>();
+	/** User messages for a queue still being prepared: they count in {@link canStartTurn} before the queue holds them. */
+	#preparingQueuedMessages = 0;
 	#promptGeneration = 0;
 	// abort() can finish in a message_end listener before queued settle work runs.
 	#activeAgentPromptGeneration = this.#promptGeneration;
@@ -5039,6 +5043,51 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 	/** True while a submission has been admitted but has not yet started a turn, queued, or bailed. */
 	get hasAdmittedSubmission(): boolean {
 		return this.#admittedSubmissionCount > 0;
+	}
+
+	/**
+	 * Whether a message sent now would start a turn of its own, and leave the user undisturbed but for
+	 * `options.ignore`; see `ExtensionContext.canStartTurn`. The TUI adds what only it knows: the draft,
+	 * open overlays and turns it has scheduled.
+	 */
+	canStartTurn(options?: CanStartTurnOptions): boolean {
+		if (
+			this.#isDisposed ||
+			this.#collabReplica ||
+			this.#clientBridge?.deferAgentInitiatedTurns ||
+			agentPauseGate.paused ||
+			// Another turn owns the session or is about to.
+			!isSessionSettled(this) ||
+			this.#preparingSteers.size > 0 ||
+			this.#preparingQueuedMessages > 0 ||
+			this.#abortInProgress ||
+			this.isRetrying ||
+			this.hasPendingYieldAsk ||
+			this.hasPostPromptWork ||
+			this.#pendingAgentContinueCount > 0 ||
+			// The message would wait, and start its turn later without asking again.
+			this.isCompacting ||
+			this.#maintenance.waitForContextReplacement() !== undefined ||
+			this.isSessionTransitioning ||
+			this.isProjectMoving ||
+			this.#reloadGate !== undefined ||
+			this.hasPendingDeferredExtensions ||
+			// A driver holds the session for work of its own.
+			this.#queueDrainPauseDepth > 0 ||
+			this.#ircAwaitingAssignment ||
+			this.#workPoolYieldItems.length > 0
+		) {
+			return false;
+		}
+		const ignored = options?.ignore;
+		if (!ignored?.includes("dialog") && this.#userWaitCount > 0) return false;
+		if (!ignored?.includes("planMode") && this.#planModeState?.enabled) return false;
+		if (!ignored?.includes("shell") && (this.isBashRunning || this.isEvalRunning)) return false;
+		return (
+			ignored?.includes("interrupt") === true ||
+			!this.#advisors.autoResumeSuppressed ||
+			this.#turnSettledSinceUserInterrupt
+		);
 	}
 
 	/** The session tree's cost gate; a root session's is replaced on `/new` and on a switch to another saved session. */
@@ -13302,6 +13351,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			model: this.model ?? undefined,
 			models: createExtensionModelQuery(this.#modelRegistry, this.settings, () => this.model ?? undefined),
 			isIdle: () => !this.isStreaming,
+			canStartTurn: options => this.canStartTurn(options),
 			abort: () => {
 				void this.abort();
 			},
@@ -13715,6 +13765,12 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 			promptGeneration?: number;
 		},
 	): Promise<boolean> {
+		this.#preparingQueuedMessages++;
+		using _preparing = {
+			[Symbol.dispose]: () => {
+				this.#preparingQueuedMessages--;
+			},
+		};
 		while (this.#inputBlocked) await this.#inputBlocked;
 		using _writer = this.#independentMoveWriter.enter();
 		const attribution = options?.attribution ?? "user";
