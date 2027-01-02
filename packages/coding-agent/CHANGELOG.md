@@ -65,6 +65,7 @@
 - `get_forge_items` now refreshes the repository selection when `origin` changes, for both GitHub and GitLab ([#25352](https://github.com/can1357/oh-my-pi/pull/25352) by [@eggpeat](https://github.com/eggpeat))
 - Starting without cached model lists no longer builds bundled model rows for built-in providers that have no credential until the catalog is actually read ([#25337](https://github.com/can1357/oh-my-pi/issues/25337), [#25362](https://github.com/can1357/oh-my-pi/pull/25362) by [@krishna-bairagi](https://github.com/krishna-bairagi)).
 - Fixed a subagent losing its parent agent's message during compaction when that message had arrived while the subagent was idle. Smolscan left it out, shake could cut it, and Spotlight ranked history against an older request. ([#25366](https://github.com/can1357/oh-my-pi/pull/25366) by [@Xytronix](https://github.com/Xytronix))
+- A Spotlight reply that breaks off or stalls no longer makes `find` fail, stops an idle compaction or leaves a tool result unshaped ([#25367](https://github.com/can1357/oh-my-pi/pull/25367) by [@Xytronix](https://github.com/Xytronix))
 
 ## [19.9.2] - 2027-01-01
 
