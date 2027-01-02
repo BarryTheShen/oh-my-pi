@@ -2,8 +2,15 @@
 
 ## [Unreleased]
 
+### Added
+
+- `omp usage` and `/usage` now report 5-hour and weekly quota for Zhipu Coding Plan (`zhipu-coding-plan`) accounts, and credential selection takes that quota into account ([#24694](https://github.com/can1357/oh-my-pi/pull/24694) by [@parkavenue9639](https://github.com/parkavenue9639)).
+- `ModelUsageAccountHealth.recoversAt` says when an account in its reserve or depleted should have quota again, and `heldBy` which windows keep it there. With `ModelUsageHealthOptions.releases`, a window's reserve may be used up until its next reset ([#25391](https://github.com/can1357/oh-my-pi/pull/25391) by [@BarryTheShen](https://github.com/BarryTheShen)).
+
 ### Fixed
 
+- API keys blocked by a usage limit, such as Z.AI and Zhipu Coding Plan keys, are used again as soon as live usage shows quota, instead of waiting out the block
+- Z.AI accounts whose usage shows only a 5-hour window stay blocked when the limit they hit lasts longer than that
 - Fixed replies appearing twice when a Responses host finishes its reasoning after the reply text, as Command Code does for DeepSeek V4.1 Flash with thinking on ([#24933](https://github.com/can1357/oh-my-pi/issues/24933)).
 - On Linux, a locked keyring no longer makes omp wait at startup or replace its encryption key, which made saved logins and secrets unreadable. Until you unlock it and restart omp, new logins and secrets are refused instead of saved unencrypted ([#24205](https://github.com/can1357/oh-my-pi/issues/24205)).
 - Muse Ember and Muse Wonder sessions on OpenRouter no longer fail every turn with "Remove `content` from reasoning items in `input`"; sessions already stuck on it work again ([#25316](https://github.com/can1357/oh-my-pi/issues/25316))
@@ -11,9 +18,6 @@
 - Resumed Antigravity CLI turns with no new input now fail immediately instead of hanging until the stream timeout ([#25302](https://github.com/can1357/oh-my-pi/pull/25302) by [@eggpeat](https://github.com/eggpeat))
 - Antigravity CLI no longer stalls during setup or large tool calls when the local MCP bridge reply exceeds the loopback socket buffer ([#25288](https://github.com/can1357/oh-my-pi/pull/25288) by [@eggpeat](https://github.com/eggpeat))
 - The usage check before a request counts only the accounts an agent may use (`task.agentAccountPools`). Until now a healthy account outside its pool hid that its own were low ([#25391](https://github.com/can1357/oh-my-pi/pull/25391) by [@BarryTheShen](https://github.com/BarryTheShen)).
-### Added
-
-- `ModelUsageAccountHealth.recoversAt` says when an account in its reserve or depleted should have quota again, and `heldBy` which windows keep it there. With `ModelUsageHealthOptions.releases`, a window's reserve may be used up until its next reset ([#25391](https://github.com/can1357/oh-my-pi/pull/25391) by [@BarryTheShen](https://github.com/BarryTheShen)).
 
 ## [19.9.2] - 2027-01-01
 
