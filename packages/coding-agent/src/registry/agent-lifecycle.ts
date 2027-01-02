@@ -43,6 +43,11 @@ export type AgentReviver = (expected: AgentRef, wait?: AbortSignal) => Promise<A
 
 const AGENT_RELEASE_GRACE_MS = 5000;
 
+/** Whether an idle session still has a turn to start (IRC messages, or a prompt held for its quota); parking would drop it. */
+function owesTurn(session: AgentSessionHandle): boolean {
+	return session.ircWakesPending || session.usageWait !== undefined;
+}
+
 async function persistAgentTombstone(ref: AgentRef, sessionFile: string): Promise<void> {
 	const marker = getAgentTombstonePath(sessionFile);
 	const storage = agentTranscriptStorage(ref);
@@ -950,10 +955,8 @@ export class AgentLifecycleManager implements AgentLifecycleApi {
 		clearTimeout(adopted.timer);
 		const timer = setTimeout(() => {
 			adopted.timer = undefined;
-			// A session still owing turns to IRC messages (held by a run publishing
-			// its result, or queued) would drop them when parked. Try again once the
-			// TTL passes anew.
-			if (adopted.ref.session?.ircWakesPending) {
+			// Try again once the TTL passes anew.
+			if (adopted.ref.session && owesTurn(adopted.ref.session)) {
 				this.#armTimer(id, adopted);
 				return;
 			}
@@ -990,7 +993,7 @@ export class AgentLifecycleManager implements AgentLifecycleApi {
 	/**
 	 * Park the longest-idle agents until at most {@link #maxIdleAgents} adopted
 	 * agents remain idle with a live session. Agents already parking or still
-	 * owing IRC turns (parking would drop them) neither count nor get parked.
+	 * owing a turn neither count nor get parked.
 	 */
 	#enforceIdleCap(): void {
 		const cap = this.#maxIdleAgents;
@@ -999,7 +1002,7 @@ export class AgentLifecycleManager implements AgentLifecycleApi {
 		for (const entry of this.#adopted) {
 			const [id, adopted] = entry;
 			const ref = adopted.ref;
-			if (ref.status !== "idle" || !ref.session || ref.session.ircWakesPending) continue;
+			if (ref.status !== "idle" || !ref.session || owesTurn(ref.session)) continue;
 			if (this.#parks.has(id) || this.#registry.get(id) !== ref) continue;
 			idle.push(entry);
 		}

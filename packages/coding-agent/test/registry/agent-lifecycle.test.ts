@@ -15,6 +15,7 @@ import {
 } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
 import { registerPersistedSubagents } from "@oh-my-pi/pi-coding-agent/registry/persisted-agents";
 import type { AgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session";
+import type { HeldUsageWait } from "@oh-my-pi/pi-coding-agent/session/agent-session-types";
 import { postmortem, TempDir } from "@oh-my-pi/pi-utils";
 
 interface SessionStub {
@@ -57,6 +58,15 @@ async function passCancelWindow(): Promise<void> {
 }
 
 const TTL = 20;
+
+/** A prompt held until the quota resets (`retry.usageReservePolicy: wait`). */
+const HELD: HeldUsageWait = {
+	provider: "anthropic",
+	depleted: false,
+	resetsAt: 3_600_000,
+	resumesAt: 3_600_000,
+	reserves: { "anthropic/1/5h": 3_600_000 },
+};
 
 describe("AgentLifecycleManager", () => {
 	let registry: AgentRegistryApi;
@@ -171,6 +181,23 @@ describe("AgentLifecycleManager", () => {
 		expect(lifecycle.has("2-Sub")).toBe(true);
 	});
 
+	it("keeps an idle agent past its TTL while its prompt is held for quota, and parks it a TTL after the wait", async () => {
+		vi.useFakeTimers();
+		const stub = makeSessionStub();
+		Object.assign(stub.session, { usageWait: HELD });
+		registerIdleSub("Held-Sub", stub.session);
+		lifecycle.adopt("Held-Sub", { idleTtlMs: TTL });
+
+		for (let i = 0; i < 3; i++) vi.advanceTimersByTime(TTL);
+		await flushAsync();
+		expect(registry.get("Held-Sub")).toMatchObject({ status: "idle", session: stub.session });
+
+		Object.assign(stub.session, { usageWait: undefined });
+		vi.advanceTimersByTime(TTL);
+		await flushAsync();
+		expect(registry.get("Held-Sub")).toMatchObject({ status: "parked", session: null });
+	});
+
 	it("never parks Main or an agent adopted with idleTtlMs <= 0", async () => {
 		vi.useFakeTimers();
 		const main = makeSessionStub();
@@ -227,12 +254,15 @@ describe("AgentLifecycleManager", () => {
 			expect(["Cap-A", "Cap-D"].every(isLive)).toBe(true);
 		});
 
-		it("neither counts nor parks running agents or sessions owing IRC turns", async () => {
+		it.each([
+			{ owing: "IRC turns", state: { ircWakesPending: true } },
+			{ owing: "a prompt held for quota", state: { usageWait: HELD } },
+		])("neither counts nor parks running agents or sessions owing $owing", async ({ state }) => {
 			const busy = adoptIdle("Cap-Busy", 1);
 			registry.setStatus("Cap-Busy", "running");
 			adoptIdle("Cap-Old", 1);
 			const owed = makeSessionStub().session;
-			Object.assign(owed, { ircWakesPending: true });
+			Object.assign(owed, state);
 			adoptIdle("Cap-Owed", 1, owed);
 			await flushAsync();
 			expect(registry.get("Cap-Busy")).toMatchObject({ status: "running", session: busy });
